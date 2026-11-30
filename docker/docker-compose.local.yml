@@ -1,0 +1,74 @@
+name: mcp-meta-ads-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mcp-meta-ads-postgres-local
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-mcp_meta_ads}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - postgres_local_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-mcp_meta_ads}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+    container_name: mcp-meta-ads-backend-local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TZ: America/Sao_Paulo
+      MCP_TRANSPORT: streamable-http
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8000
+      MCP_API_TOKEN: ${MCP_API_TOKEN:-local-mcp-token}
+      # String de conexão direta com o PostgreSQL (sem PgBouncer)
+      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/mcp_meta_ads}
+      # Quantidade mínima de conexões ativas mantidas abertas no pool
+      DB_POOL_MIN_SIZE: ${DB_POOL_MIN_SIZE:-2}
+      # Tempo máximo (segundos) de conexões inativas (idle) acima do mínimo
+      DB_POOL_MAX_IDLE_SECONDS: ${DB_POOL_MAX_IDLE_SECONDS:-300}
+      # Quantidade máxima total de conexões simultâneas com o PostgreSQL
+      DB_POOL_MAX_SIZE: ${DB_POOL_MAX_SIZE:-10}
+      # Credenciais do primeiro Super Admin criado automaticamente
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-admin@exemplo.com}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-Admin123!}
+      # Segredos de sessão JWT e criptografia dos tokens das BMs
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-minimum-32-chars!!}
+      MCP_ENCRYPTION_KEY: ${MCP_ENCRYPTION_KEY:-local-dev-encryption-key-minimum-32!!}
+      # Rate limit do login (5 tentativas falhas a cada 15 minutos por IP)
+      LOGIN_RATE_LIMIT_MAX_ATTEMPTS: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      LOGIN_RATE_LIMIT_WINDOW_SECONDS: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
+    ports:
+      - "${MCP_HOST_PORT:-8000}:8000"
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.frontend
+    container_name: mcp-meta-ads-frontend-local
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      TZ: America/Sao_Paulo
+      VITE_API_PROXY_TARGET: http://backend:8000
+    ports:
+      - "${FRONTEND_HOST_PORT:-5173}:5173"
+
+volumes:
+  postgres_local_data:

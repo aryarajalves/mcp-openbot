@@ -1,0 +1,11 @@
+backend/.venv/
+frontend/
+.git/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.env
+*.egg-info/
+build/
+dist/
+backend/tests/

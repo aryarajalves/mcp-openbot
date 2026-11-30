@@ -1,0 +1,69 @@
+version: "3.7"
+
+# Stack de produção (Traefik) baseada no seu padrão.
+# Antes de subir na VPS:
+# 1. Troque "mcp-meta-ads.seudominio.com" pelo subdomínio desejado (com DNS apontado para a VPS).
+# 2. Troque "MCP_API_TOKEN", "DATABASE_URL", "SUPER_ADMIN_PASSWORD", "JWT_SECRET" e "MCP_ENCRYPTION_KEY".
+# Obs.: mantenha replicas: 1 enquanto usar sessões em memória no Streamable HTTP e rate limit em memória.
+
+services:
+  meta-ads-mcp:
+    image: seu-usuario/mcp-meta-ads:latest
+    hostname: "{{.Service.Name}}.{{.Task.Slot}}"
+    networks:
+      - network_swarm_public
+    environment:
+      # Fuso horário do container (Horário de Brasília)
+      - TZ=America/Sao_Paulo
+      # Protocolo de comunicação do MCP (streamable-http para conexão remota via URL / OpenBot; alternativas: stdio ou sse)
+      - MCP_TRANSPORT=streamable-http
+      # Endereço de rede que o servidor escuta dentro do container (0.0.0.0 aceita conexões do Traefik e da rede Docker)
+      - MCP_HOST=0.0.0.0
+      # Porta interna do servidor dentro do container (deve bater com loadbalancer.server.port=8000 do Traefik)
+      - MCP_PORT=8000
+      # Token Bearer secreto exigido no header "Authorization: Bearer <token>" nas rotas /mcp (vazio desativa)
+      - MCP_API_TOKEN=TROQUE_POR_UM_TOKEN_FORTE
+      # String de conexão direta com o PostgreSQL existente no servidor (sem PgBouncer)
+      - DATABASE_URL=postgresql://postgres:SENHA@postgres:5432/mcp_meta_ads
+      # Quantidade mínima de conexões ativas/prontas mantidas abertas no pool do PostgreSQL
+      - DB_POOL_MIN_SIZE=2
+      # Tempo máximo (em segundos) que conexões inativas (idle) acima do mínimo ficam abertas
+      - DB_POOL_MAX_IDLE_SECONDS=300
+      # Quantidade máxima total de conexões simultâneas abertas com o PostgreSQL
+      - DB_POOL_MAX_SIZE=10
+      # E-mail do primeiro usuário Super Admin criado automaticamente na inicialização
+      - SUPER_ADMIN_EMAIL=admin@exemplo.com
+      # Senha do primeiro usuário Super Admin (salva com Argon2id no PostgreSQL)
+      - SUPER_ADMIN_PASSWORD=TROQUE_POR_UMA_SENHA_FORTE
+      # Chave secreta usada para assinar as sessões JWT do painel React
+      - JWT_SECRET=TROQUE_POR_UM_SEGREDO_JWT_FORTE
+      # Chave usada para criptografar os tokens das BMs armazenados no PostgreSQL
+      - MCP_ENCRYPTION_KEY=TROQUE_POR_UMA_CHAVE_DE_CRIPTOGRAFIA
+      # Quantidade máxima de tentativas de login falhas por IP dentro da janela
+      - LOGIN_RATE_LIMIT_MAX_ATTEMPTS=5
+      # Janela de bloqueio do rate limit de login em segundos (900 = 15 minutos)
+      - LOGIN_RATE_LIMIT_WINDOW_SECONDS=900
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+      labels:
+        - traefik.enable=1
+        - traefik.http.routers.meta_ads_mcp.rule=Host(`mcp-meta-ads.seudominio.com`)
+        - traefik.http.routers.meta_ads_mcp.entrypoints=websecure
+        - traefik.http.routers.meta_ads_mcp.priority=1
+        - traefik.http.routers.meta_ads_mcp.tls.certresolver=letsencryptresolver
+        - traefik.http.routers.meta_ads_mcp.service=meta_ads_mcp
+        - traefik.http.services.meta_ads_mcp.loadbalancer.server.port=8000
+        - traefik.http.services.meta_ads_mcp.loadbalancer.passHostHeader=1
+
+networks:
+  network_swarm_public:
+    name: network_swarm_public
+    external: true

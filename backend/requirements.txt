@@ -1,0 +1,6 @@
+mcp>=2.0.0
+psycopg[binary]>=3.2.0
+psycopg-pool>=3.2.0
+argon2-cffi>=23.1.0
+pytest>=8.0.0
+anyio>=4.0.0
