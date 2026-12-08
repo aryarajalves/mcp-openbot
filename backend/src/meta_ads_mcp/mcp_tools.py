@@ -167,6 +167,72 @@ def register_meta_ads_tools(
         )
 
     @server.tool()
+    def search_ad_library(
+        search_terms: str | None = None,
+        search_page_ids: list[str] | None = None,
+        ad_reached_countries: list[str] | None = None,
+        ad_type: str = "ALL",
+        ad_active_status: str = "ACTIVE",
+        media_type: str = "ALL",
+        publisher_platforms: list[str] | None = None,
+        search_type: str = "KEYWORD_UNORDERED",
+        languages: list[str] | None = None,
+        ad_delivery_date_min: str | None = None,
+        ad_delivery_date_max: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Busca anúncios públicos na Biblioteca de Anúncios da Meta (Ad Library API) para pesquisa de mercado e criativos.
+
+        Retorna textos principais, headlines, descrições, plataformas, data de início, dias ativos (`days_active`) e link de prévia (`ad_snapshot_url`).
+
+        Args:
+            search_terms: Palavras-chave ou nome do anunciante (obrigatório se `search_page_ids` não for informado).
+            search_page_ids: Lista de até 10 IDs de Páginas do Facebook (opcional).
+            ad_reached_countries: Países em código ISO (padrão: ["BR"]).
+            ad_type: 'ALL' (padrão) ou 'POLITICAL_AND_ISSUE_ADS'.
+            ad_active_status: 'ACTIVE' (padrão), 'INACTIVE' ou 'ALL'.
+            media_type: 'ALL' (padrão), 'IMAGE', 'VIDEO', 'MEME' ou 'NONE'.
+            publisher_platforms: Lista opcional: 'FACEBOOK', 'INSTAGRAM', 'MESSENGER', 'AUDIENCE_NETWORK', 'THREADS'.
+            search_type: 'KEYWORD_UNORDERED' (padrão) ou 'KEYWORD_EXACT_PHRASE'.
+            languages: Lista opcional de códigos de idioma (ex: ["pt"]).
+            ad_delivery_date_min: Data mínima de veiculação no formato YYYY-MM-DD (opcional).
+            ad_delivery_date_max: Data máxima de veiculação no formato YYYY-MM-DD (opcional).
+            limit: Quantidade máxima de anúncios por página (padrão: 20, máximo: 100).
+            cursor: Cursor retornado em `next_cursor` para buscar a próxima página.
+        """
+        return _execute_logged_tool(
+            "search_ad_library",
+            {
+                "search_terms": search_terms,
+                "search_page_ids": search_page_ids,
+                "ad_reached_countries": ad_reached_countries,
+                "ad_type": ad_type,
+                "ad_active_status": ad_active_status,
+                "media_type": media_type,
+                "limit": limit,
+                "cursor": cursor,
+            },
+            lambda: service.search_ad_library(
+                search_terms=search_terms,
+                search_page_ids=search_page_ids,
+                ad_reached_countries=ad_reached_countries,
+                ad_type=ad_type,
+                ad_active_status=ad_active_status,
+                media_type=media_type,
+                publisher_platforms=publisher_platforms,
+                search_type=search_type,
+                languages=languages,
+                ad_delivery_date_min=ad_delivery_date_min,
+                ad_delivery_date_max=ad_delivery_date_max,
+                limit=limit,
+                cursor=cursor,
+                repo=repo_holder[0](),
+                meta_client=meta_client,
+            ),
+        )
+
+    @server.tool()
     def list_campaigns(
         account_id: str,
         status: str | None = None,

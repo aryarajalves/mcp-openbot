@@ -377,3 +377,94 @@ def test_meta_client_list_businesses_and_ab_tests_pagination() -> None:
         client.list_businesses(bms, limit=101)
     with pytest.raises(ValueError, match="limit"):
         client.list_ab_tests(bms, business_id="biz_1", limit=101)
+
+
+def test_search_ad_library_filters_days_active_and_validation() -> None:
+    from urllib.parse import parse_qs, urlparse
+    from meta_ads_mcp import service
+
+    captured_urls: list[str] = []
+
+    def fake_http_get(url: str, _token: str) -> dict:
+        captured_urls.append(url)
+        if "after=adlib_c1" in url:
+            return {
+                "data": [
+                    {
+                        "id": "ad_2",
+                        "page_id": "pg_2",
+                        "page_name": "Marca B",
+                        "ad_delivery_start_time": "2026-10-01T10:00:00+0000",
+                        "ad_delivery_stop_time": "2026-10-11T10:00:00+0000",
+                        "ad_creative_bodies": ["Copy B"],
+                    }
+                ]
+            }
+        return {
+            "data": [
+                {
+                    "id": "ad_1",
+                    "page_id": "pg_1",
+                    "page_name": "Marca A",
+                    "ad_delivery_start_time": "2026-11-01T12:00:00+0000",
+                    "ad_creative_bodies": ["Copy A"],
+                    "ad_creative_link_titles": ["Headline A"],
+                    "publisher_platforms": ["facebook", "instagram"],
+                    "ad_snapshot_url": "https://www.facebook.com/ads/archive/render_ad/?id=ad_1",
+                }
+            ],
+            "paging": {"cursors": {"after": "adlib_c1"}, "next": "https://graph/next"},
+        }
+
+    client = MetaAdsClient(http_get=fake_http_get)
+    bms = [{"id": 1, "name": "BM1", "access_token": "tok1", "allowed_account_ids": ""}]
+
+    res1 = client.search_ad_library(
+        bms,
+        search_terms="marketing digital",
+        ad_reached_countries=["br"],
+        media_type="video",
+        publisher_platforms=["instagram", "facebook"],
+        search_type="keyword_exact_phrase",
+        languages=["PT"],
+        ad_delivery_date_min="2026-10-01",
+        limit=10,
+    )
+    assert res1["source"] == "meta_ad_library_api"
+    assert res1["total"] == 1
+    assert res1["has_more"] is True
+    assert res1["next_cursor"] == "adlib_c1"
+    assert isinstance(res1["ads"][0]["days_active"], int)
+    assert res1["ads"][0]["days_active"] >= 0
+
+    qs = parse_qs(urlparse(captured_urls[0]).query)
+    assert qs["ad_reached_countries"] == ['["BR"]']
+    assert qs["media_type"] == ["VIDEO"]
+    assert qs["publisher_platforms"] == ['["INSTAGRAM", "FACEBOOK"]']
+    assert qs["search_type"] == ["KEYWORD_EXACT_PHRASE"]
+    assert qs["languages"] == ['["pt"]']
+    assert qs["ad_delivery_date_min"] == ["2026-10-01"]
+
+    res2 = client.search_ad_library(
+        bms,
+        search_page_ids=["123456"],
+        cursor=res1["next_cursor"],
+    )
+    assert res2["ads"][0]["id"] == "ad_2"
+    assert res2["ads"][0]["days_active"] == 10
+    assert res2["has_more"] is False
+
+    # Validações de entrada
+    with pytest.raises(ValueError, match="search_terms ou search_page_ids"):
+        client.search_ad_library(bms)
+    with pytest.raises(ValueError, match="no máximo 10"):
+        client.search_ad_library(bms, search_page_ids=[str(i) for i in range(11)])
+    with pytest.raises(ValueError, match="media_type inválido"):
+        client.search_ad_library(bms, search_terms="curso", media_type="AUDIO")
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        client.search_ad_library(bms, search_terms="curso", ad_delivery_date_min="01/10/2026")
+
+    # Modo mock no service
+    mock_res = service.search_ad_library(search_terms="curso", repo=None)
+    assert mock_res["source"] == "mock"
+    assert mock_res["ads"] == []

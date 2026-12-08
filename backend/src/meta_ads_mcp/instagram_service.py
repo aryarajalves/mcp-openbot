@@ -241,6 +241,31 @@ def publish_instagram_reel(
     )
 
 
+def publish_instagram_trial_reel(
+    ig_user_id: str,
+    video_url: str,
+    *,
+    graduation_strategy: str = "MANUAL",
+    caption: str | None = None,
+    share_to_feed: bool = False,
+    cover_url: str | None = None,
+    thumb_offset: int | None = None,
+    repo: AdminRepository | None = None,
+    instagram_client: InstagramClient | None = None,
+) -> dict[str, Any]:
+    bms = service._require_write_bms(repo)
+    return (instagram_client or InstagramClient()).publish_instagram_trial_reel(
+        bms,
+        ig_user_id=ig_user_id,
+        video_url=video_url,
+        graduation_strategy=graduation_strategy,
+        caption=caption,
+        share_to_feed=share_to_feed,
+        cover_url=cover_url,
+        thumb_offset=thumb_offset,
+    )
+
+
 def publish_instagram_carousel(
     ig_user_id: str,
     items: list[dict[str, Any]],

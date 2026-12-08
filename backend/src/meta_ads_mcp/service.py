@@ -293,6 +293,69 @@ def list_ab_tests(
     }
 
 
+def search_ad_library(
+    *,
+    search_terms: str | None = None,
+    search_page_ids: list[str] | None = None,
+    ad_reached_countries: list[str] | None = None,
+    ad_type: str = "ALL",
+    ad_active_status: str = "ACTIVE",
+    media_type: str = "ALL",
+    publisher_platforms: list[str] | None = None,
+    search_type: str = "KEYWORD_UNORDERED",
+    languages: list[str] | None = None,
+    ad_delivery_date_min: str | None = None,
+    ad_delivery_date_max: str | None = None,
+    limit: int = DEFAULT_META_LIMIT,
+    cursor: str | None = None,
+    repo: AdminRepository | None = None,
+    meta_client: MetaAdsClient | None = None,
+) -> dict[str, Any]:
+    """Busca anúncios públicos na Biblioteca de Anúncios da Meta (`ads_archive`)."""
+    active_bms = _resolve_active_bms(repo)
+    if active_bms is not None:
+        result = (meta_client or MetaAdsClient()).search_ad_library(
+            active_bms,
+            search_terms=search_terms,
+            search_page_ids=search_page_ids,
+            ad_reached_countries=ad_reached_countries,
+            ad_type=ad_type,
+            ad_active_status=ad_active_status,
+            media_type=media_type,
+            publisher_platforms=publisher_platforms,
+            search_type=search_type,
+            languages=languages,
+            ad_delivery_date_min=ad_delivery_date_min,
+            ad_delivery_date_max=ad_delivery_date_max,
+            limit=limit,
+            cursor=cursor,
+        )
+        logger.info(
+            "[META AD LIBRARY] search_ad_library(terms=%r, pages=%r, bm=%s) -> %d anúncios",
+            search_terms,
+            search_page_ids,
+            result.get("bm_name"),
+            result["total"],
+        )
+        return result
+
+    if (search_terms is None or not search_terms.strip()) and not search_page_ids:
+        raise ValueError(
+            "Informe search_terms ou search_page_ids para buscar na Biblioteca de Anúncios."
+        )
+    ads, validated_limit, next_cursor, has_more = _paginate_mock_items(
+        [], limit=limit, cursor=cursor
+    )
+    return {
+        "source": "mock",
+        "ads": ads,
+        "total": 0,
+        "limit": validated_limit,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+    }
+
+
 def list_campaigns(
     account_id: str,
     status: str | None = None,

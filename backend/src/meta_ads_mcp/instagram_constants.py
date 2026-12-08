@@ -6,6 +6,7 @@ from typing import Any
 
 VALID_IG_MEDIA_TYPES: tuple[str, ...] = ("REELS", "VIDEO", "IMAGE", "CAROUSEL_ALBUM")
 VALID_IG_STORY_MEDIA_TYPES: tuple[str, ...] = ("IMAGE", "VIDEO")
+VALID_IG_TRIAL_GRADUATION_STRATEGIES: tuple[str, ...] = ("MANUAL", "SS_PERFORMANCE")
 VALID_IG_RANK_SORT_BY: tuple[str, ...] = (
     "likes",
     "comments",

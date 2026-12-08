@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 import json
+import re
 from typing import Any
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from meta_ads_mcp.meta_http import (
     DEFAULT_META_LIMIT,
@@ -22,6 +25,70 @@ from meta_ads_mcp.meta_http import (
     validate_pagination_limit,
     validate_status,
 )
+
+VALID_AD_LIBRARY_TYPES: tuple[str, ...] = ("ALL", "POLITICAL_AND_ISSUE_ADS")
+VALID_AD_LIBRARY_ACTIVE_STATUS: tuple[str, ...] = ("ACTIVE", "INACTIVE", "ALL")
+VALID_AD_LIBRARY_MEDIA_TYPES: tuple[str, ...] = ("ALL", "IMAGE", "VIDEO", "MEME", "NONE")
+VALID_AD_LIBRARY_SEARCH_TYPES: tuple[str, ...] = (
+    "KEYWORD_UNORDERED",
+    "KEYWORD_EXACT_PHRASE",
+)
+VALID_AD_LIBRARY_PLATFORMS: tuple[str, ...] = (
+    "FACEBOOK",
+    "INSTAGRAM",
+    "AUDIENCE_NETWORK",
+    "MESSENGER",
+    "THREADS",
+)
+DEFAULT_AD_LIBRARY_FIELDS = (
+    "id,page_id,page_name,ad_creation_time,ad_delivery_start_time,"
+    "ad_delivery_stop_time,ad_creative_bodies,ad_creative_link_titles,"
+    "ad_creative_link_descriptions,ad_creative_link_captions,"
+    "publisher_platforms,languages,ad_snapshot_url"
+)
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_ad_library_dt(value: Any) -> datetime | None:
+    """Converte timestamp ISO da Ad Library em datetime com timezone."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("+0000"):
+        raw = f"{raw[:-5]}+00:00"
+    elif raw.endswith("Z"):
+        raw = f"{raw[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _compute_days_active(item: dict[str, Any]) -> int | None:
+    """Calcula quantos dias o anúncio ficou ou está ativo na Biblioteca de Anúncios."""
+    start_dt = _parse_ad_library_dt(item.get("ad_delivery_start_time"))
+    if start_dt is None:
+        return None
+    stop_dt = _parse_ad_library_dt(item.get("ad_delivery_stop_time"))
+    if stop_dt is None:
+        try:
+            tz = ZoneInfo("America/Sao_Paulo")
+        except ZoneInfoNotFoundError:
+            tz = timezone.utc
+        stop_dt = datetime.now(tz)
+    delta_days = (stop_dt.astimezone(timezone.utc) - start_dt.astimezone(timezone.utc)).days
+    return max(0, delta_days)
+
+
+def _validate_ad_library_enum(value: str, valid: tuple[str, ...], field_name: str) -> str:
+    """Normaliza e valida parâmetros enumerados da Ad Library API."""
+    normalized = value.strip().upper()
+    if normalized not in valid:
+        raise ValueError(f"{field_name} inválido. Valores aceitos: {', '.join(valid)}.")
+    return normalized
 
 
 class MetaAdsClient:
@@ -592,6 +659,131 @@ class MetaAdsClient:
                 "business_id": cleaned_business,
                 "studies": studies,
                 "total": len(studies),
+                "limit": validated_limit,
+                "next_cursor": next_cursor,
+                "has_more": has_more,
+            }
+
+        return run_across_bms(bms, None, _fetch)
+
+    def search_ad_library(
+        self,
+        bms: list[dict[str, Any]],
+        *,
+        search_terms: str | None = None,
+        search_page_ids: list[str] | None = None,
+        ad_reached_countries: list[str] | None = None,
+        ad_type: str = "ALL",
+        ad_active_status: str = "ACTIVE",
+        media_type: str = "ALL",
+        publisher_platforms: list[str] | None = None,
+        search_type: str = "KEYWORD_UNORDERED",
+        languages: list[str] | None = None,
+        ad_delivery_date_min: str | None = None,
+        ad_delivery_date_max: str | None = None,
+        limit: int = DEFAULT_META_LIMIT,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Busca anúncios públicos na Biblioteca de Anúncios da Meta (`GET /ads_archive`)."""
+        cleaned_terms = search_terms.strip() if search_terms is not None and search_terms.strip() else None
+        cleaned_page_ids = [
+            pid.strip() for pid in (search_page_ids or []) if isinstance(pid, str) and pid.strip()
+        ]
+        if len(cleaned_page_ids) > 10:
+            raise ValueError("search_page_ids aceita no máximo 10 IDs de página por busca.")
+        if cleaned_terms is None and not cleaned_page_ids:
+            raise ValueError(
+                "Informe search_terms ou search_page_ids para buscar na Biblioteca de Anúncios."
+            )
+
+        countries = [
+            c.strip().upper()
+            for c in (ad_reached_countries if ad_reached_countries is not None else ["BR"])
+            if isinstance(c, str) and c.strip()
+        ]
+        if not countries:
+            raise ValueError("ad_reached_countries deve conter ao menos um código de país (ex: ['BR']).")
+
+        norm_ad_type = _validate_ad_library_enum(ad_type, VALID_AD_LIBRARY_TYPES, "ad_type")
+        norm_status = _validate_ad_library_enum(
+            ad_active_status, VALID_AD_LIBRARY_ACTIVE_STATUS, "ad_active_status"
+        )
+        norm_media = _validate_ad_library_enum(media_type, VALID_AD_LIBRARY_MEDIA_TYPES, "media_type")
+        norm_search_type = _validate_ad_library_enum(
+            search_type, VALID_AD_LIBRARY_SEARCH_TYPES, "search_type"
+        )
+
+        norm_platforms: list[str] | None = None
+        if publisher_platforms is not None:
+            norm_platforms = [
+                _validate_ad_library_enum(p, VALID_AD_LIBRARY_PLATFORMS, "publisher_platforms")
+                for p in publisher_platforms
+                if isinstance(p, str) and p.strip()
+            ]
+            if not norm_platforms:
+                norm_platforms = None
+
+        norm_languages: list[str] | None = None
+        if languages is not None:
+            norm_languages = [
+                lang.strip().lower()
+                for lang in languages
+                if isinstance(lang, str) and lang.strip()
+            ]
+            if not norm_languages:
+                norm_languages = None
+
+        for label, date_val in (
+            ("ad_delivery_date_min", ad_delivery_date_min),
+            ("ad_delivery_date_max", ad_delivery_date_max),
+        ):
+            if date_val is not None and not _ISO_DATE_RE.match(date_val.strip()):
+                raise ValueError(f"{label} deve estar no formato YYYY-MM-DD.")
+
+        validated_limit = validate_pagination_limit(limit)
+        cleaned_cursor = cursor.strip() if cursor is not None and cursor.strip() else None
+
+        def _fetch(bm: dict[str, Any]) -> dict[str, Any]:
+            params: dict[str, Any] = {
+                "ad_reached_countries": json.dumps(countries),
+                "ad_type": norm_ad_type,
+                "ad_active_status": norm_status,
+                "media_type": norm_media,
+                "search_type": norm_search_type,
+                "fields": DEFAULT_AD_LIBRARY_FIELDS,
+                "limit": validated_limit,
+            }
+            if cleaned_terms is not None:
+                params["search_terms"] = cleaned_terms
+            if cleaned_page_ids:
+                params["search_page_ids"] = json.dumps(cleaned_page_ids)
+            if norm_platforms is not None:
+                params["publisher_platforms"] = json.dumps(norm_platforms)
+            if norm_languages is not None:
+                params["languages"] = json.dumps(norm_languages)
+            if ad_delivery_date_min is not None:
+                params["ad_delivery_date_min"] = ad_delivery_date_min.strip()
+            if ad_delivery_date_max is not None:
+                params["ad_delivery_date_max"] = ad_delivery_date_max.strip()
+            if cleaned_cursor is not None:
+                params["after"] = cleaned_cursor
+
+            data = self._graph_get("ads_archive", bm["access_token"], params)
+            raw_ads = data.get("data", [])
+            enriched_ads: list[dict[str, Any]] = []
+            for item in raw_ads:
+                if not isinstance(item, dict):
+                    continue
+                enriched = dict(item)
+                enriched["days_active"] = _compute_days_active(enriched)
+                enriched_ads.append(enriched)
+
+            next_cursor, has_more = extract_paging_info(data)
+            return {
+                "source": "meta_ad_library_api",
+                "bm_name": bm["name"],
+                "ads": enriched_ads,
+                "total": len(enriched_ads),
                 "limit": validated_limit,
                 "next_cursor": next_cursor,
                 "has_more": has_more,

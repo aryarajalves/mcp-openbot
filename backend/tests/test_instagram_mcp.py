@@ -71,7 +71,7 @@ def test_instagram_server_is_isolated_and_protected_by_bearer() -> None:
     ads_tools = {t.name for t in anyio.run(ads_server.list_tools)}
     ig_tools = {t.name for t in anyio.run(ig_server.list_tools)}
 
-    assert len(ads_tools) == 19
+    assert len(ads_tools) == 20
     assert ig_tools == {
         "list_instagram_accounts",
         "get_instagram_profile",
@@ -82,6 +82,7 @@ def test_instagram_server_is_isolated_and_protected_by_bearer() -> None:
         "search_instagram_comments",
         "publish_instagram_image",
         "publish_instagram_reel",
+        "publish_instagram_trial_reel",
         "publish_instagram_carousel",
         "publish_instagram_story",
         "get_media_insights",
@@ -493,3 +494,105 @@ def test_instagram_publish_polling_ssrf_and_comment_moderation() -> None:
     )
     assert del_res["action"] == "delete"
     assert any(u.endswith("/c_1") for u in deletes)
+
+
+def test_instagram_publish_trial_reel_strategies_and_errors() -> None:
+    repo = InMemoryAdminRepository(TokenCipher("enc-secret-test"))
+    repo.create_bm("BM Oficial", "EAA_IG_SECRET")
+
+    posts: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, _token: str) -> dict[str, Any]:
+        if "/cont_trial?" in url:
+            return {"status_code": "FINISHED"}
+        raise AssertionError(f"GET inesperado: {url}")
+
+    def fake_post(url: str, _token: str, data: dict[str, Any]) -> dict[str, Any]:
+        posts.append((url, data))
+        if url.endswith("/ig_100/media"):
+            return {"id": "cont_trial"}
+        if url.endswith("/ig_100/media_publish"):
+            return {"id": "pub_cont_trial"}
+        raise AssertionError(f"POST inesperado: {url}")
+
+    client = InstagramClient(
+        poll_interval_seconds=0,
+        http_get=fake_get,
+        http_post=fake_post,
+        sleep_fn=lambda _: None,
+    )
+    server = create_instagram_server(repo_getter=lambda: repo, instagram_client=client)
+
+    # 1. Estratégia MANUAL (padrão)
+    manual_res = _extract_payload(
+        anyio.run(
+            server.call_tool,
+            "publish_instagram_trial_reel",
+            {
+                "ig_user_id": "ig_100",
+                "video_url": "https://cdn.site.com/trial1.mp4",
+                "caption": "Teste manual",
+            },
+        )
+    )
+    assert manual_res["media_id"] == "pub_cont_trial"
+    assert manual_res["is_trial"] is True
+    assert manual_res["graduation_strategy"] == "MANUAL"
+    assert manual_res["share_to_feed"] is False
+    assert posts[0][1]["trial_params"] == {"graduation_strategy": "MANUAL"}
+    assert posts[0][1]["share_to_feed"] is False
+
+    # 2. Estratégia SS_PERFORMANCE (normalizada de minúsculas)
+    perf_res = _extract_payload(
+        anyio.run(
+            server.call_tool,
+            "publish_instagram_trial_reel",
+            {
+                "ig_user_id": "ig_100",
+                "video_url": "https://cdn.site.com/trial2.mp4",
+                "graduation_strategy": "ss_performance",
+                "share_to_feed": True,
+            },
+        )
+    )
+    assert perf_res["graduation_strategy"] == "SS_PERFORMANCE"
+    assert perf_res["share_to_feed"] is True
+    assert posts[2][1]["trial_params"] == {"graduation_strategy": "SS_PERFORMANCE"}
+
+    # 3. Estratégia inválida retorna erro explicativo
+    with pytest.raises(ToolError, match="graduation_strategy inválida"):
+        anyio.run(
+            server.call_tool,
+            "publish_instagram_trial_reel",
+            {
+                "ig_user_id": "ig_100",
+                "video_url": "https://cdn.site.com/trial3.mp4",
+                "graduation_strategy": "INVALIDA",
+            },
+        )
+
+    # 4. Erro da Meta API retorna explicação detalhada sem fallback silencioso
+    def failing_post(_url: str, _token: str, _data: dict[str, Any]) -> dict[str, Any]:
+        raise ValueError("Conta não elegível para Trial Reels (código 2).")
+
+    failing_client = InstagramClient(
+        poll_interval_seconds=0,
+        http_get=fake_get,
+        http_post=failing_post,
+        sleep_fn=lambda _: None,
+    )
+    failing_server = create_instagram_server(
+        repo_getter=lambda: repo, instagram_client=failing_client
+    )
+    with pytest.raises(
+        ToolError,
+        match="Erro ao publicar Trial Reel \\(estratégia MANUAL\\): Conta não elegível para Trial Reels",
+    ):
+        anyio.run(
+            failing_server.call_tool,
+            "publish_instagram_trial_reel",
+            {
+                "ig_user_id": "ig_100",
+                "video_url": "https://cdn.site.com/trial4.mp4",
+            },
+        )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 import time
 from typing import Any
 from urllib.parse import urlencode
@@ -16,6 +17,7 @@ from meta_ads_mcp.instagram_constants import (
     VALID_IG_MEDIA_TYPES,
     VALID_IG_RANK_SORT_BY,
     VALID_IG_STORY_MEDIA_TYPES,
+    VALID_IG_TRIAL_GRADUATION_STRATEGIES,
     extract_insight_map as _extract_insight_map,
 )
 from meta_ads_mcp.meta_http import (
@@ -32,6 +34,8 @@ from meta_ads_mcp.meta_http import (
     validate_public_http_url,
     validate_string_list,
 )
+
+logger = logging.getLogger("meta_ads_mcp")
 
 
 class InstagramClient:
@@ -619,6 +623,7 @@ class InstagramClient:
         share_to_feed: bool = True,
         cover_url: str | None = None,
         thumb_offset: int | None = None,
+        trial_graduation_strategy: str | None = None,
     ) -> dict[str, Any]:
         cleaned_ig = self._clean_id(ig_user_id, "ig_user_id")
         cleaned_video = validate_public_http_url(video_url, label="URL do vídeo")
@@ -629,6 +634,15 @@ class InstagramClient:
         )
         if thumb_offset is not None and (isinstance(thumb_offset, bool) or thumb_offset < 0):
             raise ValueError("thumb_offset deve ser um inteiro >= 0 (em milissegundos).")
+
+        normalized_strategy: str | None = None
+        if trial_graduation_strategy is not None:
+            normalized_strategy = trial_graduation_strategy.strip().upper()
+            if normalized_strategy not in VALID_IG_TRIAL_GRADUATION_STRATEGIES:
+                raise ValueError(
+                    "graduation_strategy inválida. Valores aceitos: "
+                    f"{', '.join(VALID_IG_TRIAL_GRADUATION_STRATEGIES)}."
+                )
 
         form_data: dict[str, Any] = {
             "media_type": "REELS",
@@ -641,14 +655,31 @@ class InstagramClient:
             form_data["cover_url"] = cleaned_cover
         if thumb_offset is not None:
             form_data["thumb_offset"] = thumb_offset
+        if normalized_strategy is not None:
+            form_data["trial_params"] = {"graduation_strategy": normalized_strategy}
 
         def _post(bm: dict[str, Any]) -> dict[str, Any]:
-            container = self._graph_post(
-                f"{cleaned_ig}/media", bm["access_token"], form_data
-            )
-            creation_id = self._clean_id(str(container.get("id") or ""), "creation_id")
-            media_id = self._wait_and_publish(bm, cleaned_ig, creation_id)
-            return {
+            try:
+                container = self._graph_post(
+                    f"{cleaned_ig}/media", bm["access_token"], form_data
+                )
+                creation_id = self._clean_id(str(container.get("id") or ""), "creation_id")
+                media_id = self._wait_and_publish(bm, cleaned_ig, creation_id)
+            except Exception as exc:
+                if normalized_strategy is not None:
+                    logger.error(
+                        "Falha ao publicar Trial Reel (ig_user_id=%s, bm=%s, strategy=%s): %s",
+                        cleaned_ig,
+                        bm.get("name"),
+                        normalized_strategy,
+                        exc,
+                    )
+                    raise ValueError(
+                        f"Erro ao publicar Trial Reel (estratégia {normalized_strategy}): {exc}"
+                    ) from exc
+                raise
+
+            result: dict[str, Any] = {
                 "source": "instagram_graph_api",
                 "bm_name": bm["name"],
                 "ig_user_id": cleaned_ig,
@@ -657,8 +688,36 @@ class InstagramClient:
                 "media_type": "REELS",
                 "share_to_feed": share_to_feed,
             }
+            if normalized_strategy is not None:
+                result["is_trial"] = True
+                result["graduation_strategy"] = normalized_strategy
+            return result
 
         return run_across_bms(bms, None, _post)
+
+    def publish_instagram_trial_reel(
+        self,
+        bms: list[dict[str, Any]],
+        ig_user_id: str,
+        video_url: str,
+        *,
+        graduation_strategy: str = "MANUAL",
+        caption: str | None = None,
+        share_to_feed: bool = False,
+        cover_url: str | None = None,
+        thumb_offset: int | None = None,
+    ) -> dict[str, Any]:
+        """Publica um Reel em modo Trial (teste exclusivo para não seguidores)."""
+        return self.publish_instagram_reel(
+            bms,
+            ig_user_id=ig_user_id,
+            video_url=video_url,
+            caption=caption,
+            share_to_feed=share_to_feed,
+            cover_url=cover_url,
+            thumb_offset=thumb_offset,
+            trial_graduation_strategy=graduation_strategy,
+        )
 
     def publish_instagram_carousel(
         self,

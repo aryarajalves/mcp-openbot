@@ -125,6 +125,7 @@ def test_create_server_registers_expected_tools() -> None:
         "list_ad_videos",
         "list_businesses",
         "list_ab_tests",
+        "search_ad_library",
         "list_campaigns",
         "list_adsets",
         "list_ads",

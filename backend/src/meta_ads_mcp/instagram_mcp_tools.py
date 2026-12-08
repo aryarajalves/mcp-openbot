@@ -1,4 +1,4 @@
-"""Registro modular das 16 tools MCP para o servidor separado de Instagram."""
+"""Registro modular das 17 tools MCP para o servidor separado de Instagram."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def register_instagram_tools(
     repo_holder: list[Callable[[], AdminRepository | None]],
     instagram_client: InstagramClient | None = None,
 ) -> None:
-    """Registra as 16 tools de conta, listagem, ranking, publicação, métricas e comentários do Instagram."""
+    """Registra as 17 tools de conta, listagem, ranking, publicação, métricas e comentários do Instagram."""
 
     @server.tool()
     def list_instagram_accounts(
@@ -274,6 +274,48 @@ def register_instagram_tools(
             lambda: instagram_service.publish_instagram_reel(
                 ig_user_id=ig_user_id,
                 video_url=video_url,
+                caption=caption,
+                share_to_feed=share_to_feed,
+                cover_url=cover_url,
+                thumb_offset=thumb_offset,
+                repo=repo_holder[0](),
+                instagram_client=instagram_client,
+            ),
+        )
+
+    @server.tool()
+    def publish_instagram_trial_reel(
+        ig_user_id: str,
+        video_url: str,
+        graduation_strategy: str = "MANUAL",
+        caption: str | None = None,
+        share_to_feed: bool = False,
+        cover_url: str | None = None,
+        thumb_offset: int | None = None,
+    ) -> dict[str, Any]:
+        """Publica um vídeo como Trial Reel (Reel de Teste exclusivo para não seguidores) no Instagram.
+
+        Args:
+            ig_user_id: ID da conta profissional do Instagram.
+            video_url: URL pública do vídeo (.mp4/.mov).
+            graduation_strategy: Estratégia de graduação ('MANUAL' para liberar manualmente no app, ou 'SS_PERFORMANCE' para liberação automática por desempenho).
+            caption: Legenda opcional do Trial Reel.
+            share_to_feed: Exibir no feed principal após graduação (padrão: False).
+            cover_url: URL pública opcional da imagem de capa.
+            thumb_offset: Posição da thumbnail do vídeo em milissegundos (opcional).
+        """
+        return _execute_logged_tool(
+            "publish_instagram_trial_reel",
+            {
+                "ig_user_id": ig_user_id,
+                "video_url": video_url,
+                "graduation_strategy": graduation_strategy,
+                "share_to_feed": share_to_feed,
+            },
+            lambda: instagram_service.publish_instagram_trial_reel(
+                ig_user_id=ig_user_id,
+                video_url=video_url,
+                graduation_strategy=graduation_strategy,
                 caption=caption,
                 share_to_feed=share_to_feed,
                 cover_url=cover_url,
